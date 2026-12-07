@@ -446,6 +446,24 @@ function ladder(r){
   return `<div class="ladder"><table>${rows}</table></div>`;
 }
 
+/* ---------- team three-point attempts per game, from the game logs ---------- */
+let TEAM3 = {avg: {}, rank: {}};
+function teamThrees(){
+  const tg = {};
+  for(const p of players) for(const g of p.games){ if(!g.gid || !g.team) continue; const k = g.gid + "|" + g.team; tg[k] = (tg[k] || 0) + g.FG3A; }
+  const acc = {};
+  for(const [k, v] of Object.entries(tg)){ const t = k.split("|")[1]; (acc[t] = acc[t] || []).push(v); }
+  const avg = Object.fromEntries(Object.entries(acc).map(([t, a]) => [t, a.reduce((s, v) => s + v, 0) / a.length]));
+  const order = Object.keys(avg).sort((a, b) => avg[b] - avg[a]);
+  TEAM3 = {avg, rank: Object.fromEntries(order.map((t, i) => [t, i + 1]))};
+}
+/* "GS (42.0 3PA PG, 6th in NBA)": the team's own attempts per game and where that ranks */
+function teamTag(t){
+  const a = TEAM3.avg[t]; if(a == null) return t;
+  const r = TEAM3.rank[t], sfx = ["th","st","nd","rd"][(r % 100 > 10 && r % 100 < 14) ? 0 : (r % 10 < 4 ? r % 10 : 0)] || "th";
+  return `${t} (${a.toFixed(1)} 3PA PG, ${r}${sfx} in NBA)`;
+}
+
 /* ---------- three-point volume check ---------- */
 function volumeLine(p){
   const g = p.games, last = g.slice(-5), a = last.map(x => x.FG3A), m = last.reduce((s, x) => s + x.FG3M, 0), at = a.reduce((s, x) => s + x, 0);
@@ -547,7 +565,7 @@ function renderScan(){
     `${res.length} flags${scanStats.size ? " for " + SCAN_ORDER.filter(k => scanStats.has(k)).map(k => SCAN_STATS[k][0]).join(", ") : ""}. ` +
     (scanStats.has("MIN") && !trend ? "Minutes only shows up in Rising and New level. " : "") + (trend ? "Trend modes use every game, including short ones, so rotation changes show up." : "");
   $("list").innerHTML = res.slice(0, shown).map((r, i) => `<div class="row"><div class="name">${i + 1}. ${r.p.name}, ${r.p.pos || r.p.team}, ${r.label}</div>
-    <div class="team">${r.p.team}</div><div class="trend">${r.text}${r.tag || ""}</div></div>`).join("") ||
+    <div class="team">${teamTag(r.p.team)}</div><div class="trend">${r.text}${r.tag || ""}</div></div>`).join("") ||
     `<div class="empty"><h2>No flags right now</h2><p>${trend ? "Nobody fits this pattern yet. Trends need at least 6 games." : "Loosen the minutes or games filters."}</p></div>`;
   $("more").hidden = res.length <= shown;
 }
@@ -603,7 +621,7 @@ function renderCustom(){
   $("list").innerHTML = res.slice(0, shown).map((r, i) => {
     const o = opp[r.p.team], dl = o && D.avg[o] != null ? `<div class="cline">Tonight vs ${o}: allows ${fmt(D.avg[o])} 3PA a game (${ord(D.rank[o])} most of ${D.n})</div>` : (o ? `<div class="cline">Tonight vs ${o}</div>` : "");
     const m3 = r.p.games.reduce((s, g) => s + g.FG3M, 0), at = r.p.games.reduce((s, g) => s + g.FG3A, 0);
-    return `<div class="row"><div class="name">${i + 1}. ${r.p.name}, ${r.p.team} ${r.p.pos || ""}${r.rk < 99 ? ` · ${ord(r.rk)} scorer` : ""}</div>
+    return `<div class="row"><div class="name">${i + 1}. ${r.p.name}, ${teamTag(r.p.team)} ${r.p.pos || ""}${r.rk < 99 ? ` · ${ord(r.rk)} scorer` : ""}</div>
       <div class="cline"><b>${r.hits} of ${r.n}</b> games at ${fmt(r.line)}+ · avg ${fmt(r.avg)} · usual range ${fmt(r.p10)} to ${fmt(r.p90)} · duds ${r.duds}</div>
       <div class="cline">Minutes ${fmt(mean(r.mins))} a game, low ${fmt(Math.min(...r.mins))}${threes ? ` · 3PA ${fmt(r.a3)} · 3P% ${at ? Math.round(m3 / at * 100) : 0}%` : ""}</div>${threes || o ? dl : ""}
       <div class="cline" style="color:var(--muted)">Last ${Math.min(8, r.v.length)}: ${r.v.slice(-8).map(x => fmt(x)).join(", ")}</div></div>`;
@@ -680,7 +698,7 @@ function renderPrices(){
   rows.sort((a, b) => b.gap - a.gap);
   const pc = x => Math.round(x * 100) + "%";
   const book = (lab, r) => r ? `${lab} ${pc(r.fair ?? r.prob)}${r.liquidity != null ? ` ($${Math.round(r.liquidity)})` : ""}` : "";
-  $("list").innerHTML = rows.slice(0, shown).map((r, i) => `<div class="row"><div class="name">${i + 1}. ${r.p.name}, ${r.p.team} · ${STAT_NAME[r.g.stat]} ${r.g.at}+</div>
+  $("list").innerHTML = rows.slice(0, shown).map((r, i) => `<div class="row"><div class="name">${i + 1}. ${r.p.name}, ${teamTag(r.p.team)} · ${STAT_NAME[r.g.stat]} ${r.g.at}+</div>
     <div class="cline"><b>${r.hits} of ${r.n} (${pc(r.rate)})</b> vs market ${pc(r.mkt)} · <b style="color:${r.gap >= 0.1 ? "var(--hit)" : r.gap <= -0.1 ? "var(--miss)" : "inherit"}">gap ${r.gap >= 0 ? "+" : ""}${Math.round(r.gap * 100)}</b></div>
     <div class="cline">${[book("Novig", r.nv), book("DK", r.dk), book("FD", r.fd)].filter(Boolean).join(" · ")}${r.nv && r.nv.liquidity != null && r.nv.liquidity < 25 ? ` <span class="tag eff">thin Novig market</span>` : ""}</div>
     <div class="cline" style="color:var(--muted)">Floor ${fmt(r.floor)} · duds ${r.duds} · last ${r.last.length}: ${r.last.map(x => fmt(x)).join(", ")} · ${r.g.game}</div></div>`).join("") ||
@@ -703,7 +721,7 @@ function render(){
     const bigLab = r.hit === null ? "Add a line" : `${r.hits} of ${r.n}`;
     return `<div class="row" tabindex="0" data-i="${i}">
       <div class="rhead">
-        <div><div class="name">${r.p.name}</div><div class="team">${r.p.team} · ${fmt(r.p.avgMin)} min</div></div>
+        <div><div class="name">${r.p.name}</div><div class="team">${teamTag(r.p.team)} · ${fmt(r.p.avgMin)} min</div></div>
         <div class="big num">${bigVal}<small>${bigLab}</small></div>
       </div>
       <div class="stats">
@@ -727,6 +745,7 @@ function useText(name, text){
   if(!rows.length || !("PTS" in rows[0])){ alert("That file doesn’t look like the game log CSV. Pick an nba_gamelogs file."); return; }
   players = build(rows);
   matchCache = new Map();
+  teamThrees();
   const maxG = players.reduce((m, p) => Math.max(m, p.games.length), 0);
   early = "";
   if(maxG < (parseInt($("minGames").value) || 1)){
