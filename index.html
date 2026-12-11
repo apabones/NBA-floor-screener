@@ -135,6 +135,8 @@ svg.ring{display:block;width:190px;height:190px;margin:6px auto 0}
     <label>Max duds <input id="cDuds" inputmode="numeric" placeholder="1"></label>
     <label>Min 3PA <input id="c3pa" inputmode="decimal" placeholder="any"></label>
     <label>Min games <input id="cGames" inputmode="numeric" placeholder="4"></label>
+    <label>Min low <input id="cLow" inputmode="decimal" placeholder="any"></label>
+    <label>Low over <select id="cLowN"><option value="5">Last 5</option><option value="10">Last 10</option></select></label>
     <label>Team role <select id="cRole"><option value="any">Any</option><option value="2-5">2nd to 5th scorer</option><option value="3-6">3rd to 6th scorer</option></select></label>
   </div>
   <div class="cbox" id="pricebar" hidden>
@@ -234,7 +236,7 @@ async function loadSaved(){
 }
 function savePrefs(){
   try{
-    const p = {}; ["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","pLo","pHi","pGap","pGames"].forEach(k => p[k] = $(k).value);
+    const p = {}; ["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","cLow","cLowN","pLo","pHi","pGap","pGames"].forEach(k => p[k] = $(k).value);
     p.dropShort = $("dropShort").checked;
     p.view = view;
     p.teams = [...teams];
@@ -246,7 +248,7 @@ function savePrefs(){
 function loadPrefs(){
   try{
     const p = JSON.parse(localStorage.getItem("nbafloor-prefs") || "null"); if(!p) return;
-    ["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","pLo","pHi","pGap","pGames"].forEach(k => { if(p[k] !== undefined && $(k)) $(k).value = p[k]; });
+    ["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","cLow","cLowN","pLo","pHi","pGap","pGames"].forEach(k => { if(p[k] !== undefined && $(k)) $(k).value = p[k]; });
     if(p.dropShort !== undefined) $("dropShort").checked = p.dropShort;
     if(p.view) view = p.view;
     if(Array.isArray(p.teams)) teams = new Set(p.teams);
@@ -595,6 +597,7 @@ function renderCustom(){
   const k = $("cStat").value, lo = parseFloat($("cMin").value), hi = parseFloat($("cMax").value);
   const maxD = $("cDuds").value.trim() === "" ? Infinity : parseInt($("cDuds").value), min3 = parseFloat($("c3pa").value) || 0;
   const minG = parseInt($("cGames").value) || 4, role = $("cRole").value, drop = $("dropShort").checked;
+  const minLow = parseFloat($("cLow").value), lowN = $("cLowN").value;
   const ranks = scorerRanks(), D = defense(), term = $("search").value.trim().toLowerCase();
   const opp = {}; ((TODAY && TODAY.games) || []).forEach(g => { opp[g.home] = g.away; opp[g.away] = g.home; });
   const res = [];
@@ -608,12 +611,15 @@ function renderCustom(){
     if(!isNaN(hi) && avg > hi) continue;
     const a3 = mean(games.map(g => g.FG3A)); if(a3 < min3) continue;
     const duds = v.filter(x => x < avg / 2).length; if(duds > maxD) continue;
+    /* lowest game over his last 5 and last 10, every game he played (short ones count: those are the combo killers) */
+    const recent = n => p.games.slice(-n).map(g => g[k]), low5 = Math.min(...recent(5)), low10 = Math.min(...recent(10));
+    if(!isNaN(minLow) && (lowN === "10" ? low10 : low5) < minLow) continue;
     const rk = ranks[p.id] || 99;
     if(role === "2-5" && !(rk >= 2 && rk <= 5)) continue;
     if(role === "3-6" && !(rk >= 3 && rk <= 6)) continue;
     const line = isNaN(lo) ? avg : lo, hits = v.filter(x => x >= line).length, srt = [...v].sort((a, b) => a - b);
     const mins = games.map(g => g.min);
-    res.push({p, avg, hits, n: v.length, duds, rk, p10: quant(srt, 0.1), p90: quant(srt, 0.9), a3, mins, line, v});
+    res.push({p, avg, hits, n: v.length, duds, rk, p10: quant(srt, 0.1), p90: quant(srt, 0.9), a3, mins, line, v, low5, low10, r5: recent(5), r10: recent(10)});
   }
   res.sort((a, b) => b.hits / b.n - a.hits / a.n || a.duds - b.duds || b.n - a.n);
   const threes = k === "FG3M" || k === "FG3A";
@@ -624,6 +630,8 @@ function renderCustom(){
     return `<div class="row"><div class="name">${i + 1}. ${r.p.name}, ${teamTag(r.p.team)} ${r.p.pos || ""}${r.rk < 99 ? ` · ${ord(r.rk)} scorer` : ""}</div>
       <div class="cline"><b>${r.hits} of ${r.n}</b> games at ${fmt(r.line)}+ · avg ${fmt(r.avg)} · usual range ${fmt(r.p10)} to ${fmt(r.p90)} · duds ${r.duds}</div>
       <div class="cline">Minutes ${fmt(mean(r.mins))} a game, low ${fmt(Math.min(...r.mins))}${threes ? ` · 3PA ${fmt(r.a3)} · 3P% ${at ? Math.round(m3 / at * 100) : 0}%` : ""}</div>${threes || o ? dl : ""}
+      <div class="cline">${(() => { const lc = (lo, arr) => `<b style="color:${lo < r.line ? "var(--miss)" : "var(--hit)"}">${fmt(lo)}</b> (${arr.filter(x => x >= r.line).length} of ${arr.length} at ${fmt(r.line)}+)`;
+        return `Low last 5: ${lc(r.low5, r.r5)} · last 10: ${lc(r.low10, r.r10)}`; })()}</div>
       <div class="cline" style="color:var(--muted)">Last ${Math.min(8, r.v.length)}: ${r.v.slice(-8).map(x => fmt(x)).join(", ")}</div></div>`;
   }).join("") || `<div class="empty"><h2>No matches</h2><p>Widen the average range, allow another dud, or lower the minimum games.</p></div>`;
   $("more").hidden = res.length <= shown;
@@ -771,7 +779,7 @@ $("toggle").onclick = () => {
   const open = $("filters").classList.toggle("open");
   $("toggle").setAttribute("aria-expanded", open);
 };
-["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","dropShort","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","pLo","pHi","pGap","pGames"].forEach(id =>
+["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","dropShort","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","cLow","cLowN","pLo","pHi","pGap","pGames"].forEach(id =>
   $(id).addEventListener("input", () => { shown = 60; render(); }));
 $("more").onclick = () => { shown += 60; render(); };
 function syncViews(){ document.querySelectorAll(".views button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === view)); $("scanbar").hidden = view !== "scan"; $("scanstats").hidden = view !== "scan"; $("optsToggle").hidden = view !== "custom" && view !== "prices"; $("optsToggle").textContent = optsOpen ? "Hide options" : "Show options"; $("optsToggle").setAttribute("aria-expanded", optsOpen); $("custombar").hidden = view !== "custom" || !optsOpen; $("pricebar").hidden = view !== "prices" || !optsOpen; $("pricestats").hidden = view !== "prices" || !optsOpen; $("stat").disabled = $("line").disabled = view === "scan" || view === "custom" || view === "prices"; }
