@@ -10,7 +10,7 @@
 <style>
 :root{
   --bg:#EDF0F4; --surface:#FFFFFF; --ink:#15202B; --muted:#5B6878; --rule:#D6DCE4;
-  --court:#1D3A8A; --hit:#1F8A4C; --miss:#C8372D; --dot:#8796A8; --chip:#E3E8EF;
+  --court:#1D3A8A; --hit:#1F8A4C; --miss:#C8372D; --dot:#8796A8; --chip:#E3E8EF; --warn:#A86A00;
   color-scheme:light;
   box-sizing:border-box;
   padding-top:env(safe-area-inset-top,0px);
@@ -19,13 +19,13 @@
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
     --bg:#0F1620; --surface:#17212E; --ink:#E6ECF2; --muted:#93A1B2; --rule:#273444;
-    --court:#7D9BF7; --hit:#43C07A; --miss:#F06A5E; --dot:#6C7C90; --chip:#22303F;
+    --court:#7D9BF7; --hit:#43C07A; --miss:#F06A5E; --dot:#6C7C90; --chip:#22303F; --warn:#E3B341;
     color-scheme:dark;
   }
 }
 :root[data-theme="dark"]{
   --bg:#0F1620; --surface:#17212E; --ink:#E6ECF2; --muted:#93A1B2; --rule:#273444;
-  --court:#7D9BF7; --hit:#43C07A; --miss:#F06A5E; --dot:#6C7C90; --chip:#22303F;
+  --court:#7D9BF7; --hit:#43C07A; --miss:#F06A5E; --dot:#6C7C90; --chip:#22303F; --warn:#E3B341;
   color-scheme:dark;
 }
 *,*::before,*::after{box-sizing:inherit}
@@ -98,6 +98,16 @@ svg.ring{display:block;width:190px;height:190px;margin:6px auto 0}
 .tag.eff{background:color-mix(in srgb,var(--miss) 15%,transparent);color:var(--miss)}
 .tag.mins{background:var(--chip);color:var(--muted)}
 .note{color:var(--muted);font-size:13px;margin:4px 4px 0}
+.tt{border-collapse:collapse;width:100%;margin-top:6px;font:500 14px "Barlow Condensed",sans-serif;text-align:center}
+.tt th{font:600 12px Barlow,sans-serif;color:var(--muted);padding:3px 2px}
+.tt td{padding:4px 2px;border-top:1px solid var(--rule)}
+.tt td:first-child,.tt th:first-child{text-align:left}
+.tt .zero{background:color-mix(in srgb,var(--miss) 16%,transparent);color:var(--miss)}
+.tt .low{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.tt .avg{font-weight:700}
+.jump{color:var(--court);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.views{gap:4px}
+.views button{padding:5px 2px}
 @media (prefers-reduced-motion:no-preference){.row{transition:background .15s}}
 </style>
 </head>
@@ -126,6 +136,7 @@ svg.ring{display:block;width:190px;height:190px;margin:6px auto 0}
     <button data-view="scan" aria-pressed="false">Scan</button>
     <button data-view="custom" aria-pressed="false">Custom</button>
     <button data-view="prices" aria-pressed="false">Prices</button>
+    <button data-view="threes" aria-pressed="false">3PT</button>
   </div>
   <button class="opts" id="optsToggle" type="button" aria-expanded="true" hidden>Hide options</button>
   <div class="cbox" id="custombar" hidden>
@@ -148,6 +159,15 @@ svg.ring{display:block;width:190px;height:190px;margin:6px auto 0}
   <div id="pricestats" hidden style="margin-top:8px">
     <div class="teamhead">Stats (tap to select, none = all)<button id="allPStats" type="button">All</button></div>
     <div id="pStatChips" class="teams"></div>
+  </div>
+  <div class="bar" id="tbar" hidden>
+    <select id="tRung" aria-label="Rung" style="flex:0.6"><option value="1">1+</option><option value="2" selected>2+</option><option value="3">3+</option></select>
+    <select id="tSort" aria-label="Sort 3PT" style="flex:1.4">
+      <option value="gap">Biggest gap (Avg minus price)</option>
+      <option value="odds">Highest real odds</option>
+      <option value="exp">Most expected threes (L10)</option>
+      <option value="clean">Fewest red/yellow games (L10)</option>
+    </select>
   </div>
   <div class="bar" id="scanbar" hidden>
     <select id="scanMode" aria-label="Scan mode" style="flex:1">
@@ -236,7 +256,7 @@ async function loadSaved(){
 }
 function savePrefs(){
   try{
-    const p = {}; ["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","cLow","cLowN","pLo","pHi","pGap","pGames"].forEach(k => p[k] = $(k).value);
+    const p = {}; ["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","cLow","cLowN","tRung","tSort","pLo","pHi","pGap","pGames"].forEach(k => p[k] = $(k).value);
     p.dropShort = $("dropShort").checked;
     p.view = view;
     p.teams = [...teams];
@@ -248,7 +268,7 @@ function savePrefs(){
 function loadPrefs(){
   try{
     const p = JSON.parse(localStorage.getItem("nbafloor-prefs") || "null"); if(!p) return;
-    ["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","cLow","cLowN","pLo","pHi","pGap","pGames"].forEach(k => { if(p[k] !== undefined && $(k)) $(k).value = p[k]; });
+    ["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","cLow","cLowN","tRung","tSort","pLo","pHi","pGap","pGames"].forEach(k => { if(p[k] !== undefined && $(k)) $(k).value = p[k]; });
     if(p.dropShort !== undefined) $("dropShort").checked = p.dropShort;
     if(p.view) view = p.view;
     if(Array.isArray(p.teams)) teams = new Set(p.teams);
@@ -323,18 +343,21 @@ function compute(){
 
   let out = [];
   for(const p of players){
+    if(focusId){ if(p.id !== focusId) continue; }
+    else {
     if(p.avgMin < minMin || p.avgMin > maxMin) continue;
     if(teams.size && !teams.has(p.team)) continue;
     if(term && !p.name.toLowerCase().includes(term) && p.team.toLowerCase() !== term) continue;
-    const games = drop ? p.games.filter(g => g.min >= 0.6 * p.usualMin) : p.games;
-    if(games.length < minGames) continue;
+    }
+    const games = focusId ? p.games : (drop ? p.games.filter(g => g.min >= 0.6 * p.usualMin) : p.games);
+    if(!focusId && games.length < minGames) continue;
     const tot = games.reduce((s,g) => s + g.min, 0);
-    if(tot < minTot || tot <= 0) continue;
+    if(!focusId && (tot < minTot || tot <= 0)) continue;
     const vals = games.map(g => g[stat]);
     const sorted = [...vals].sort((a,b) => a - b);
     const avg = vals.reduce((s,v) => s + v, 0) / vals.length;
     const duds = vals.filter(v => v < avg / 2).length;
-    if(maxDuds !== null && duds > maxDuds) continue;
+    if(!focusId && maxDuds !== null && duds > maxDuds) continue;
     const p10 = quant(sorted, .1), med = quant(sorted, .5), p90 = quant(sorted, .9);
     const hits = line === null ? null : vals.filter(v => clears(v, line)).length;
     const pm = vals.reduce((s,v) => s + v, 0) / tot;
@@ -714,14 +737,80 @@ function renderPrices(){
   $("more").hidden = rows.length <= shown;
 }
 
+/* ---------- 3PT: real odds for 1+, 2+, 3+ threes vs. price ---------- */
+/* chance of k or more makes on n attempts at p */
+function atLeast(n, p, k){ let miss = 0, c = 1; for(let i = 0; i < k && i <= n; i++){ if(i) c = c * (n - i + 1) / i; miss += c * p ** i * (1 - p) ** (n - i); } return Math.max(0, 1 - miss); }
+let focusId = null, focusPrevStat = null;   /* set when a 3PT name is tapped */
+function renderThrees(){
+  savePrefs();
+  const k = parseInt($("tRung").value), sortKey = $("tSort").value, term = $("search").value.trim().toLowerCase();
+  if(!TODAY || !(TODAY.games || []).length){ $("summary").textContent = "3PT needs tonight's games from the daily data on GitHub. It doesn't show in the preview link."; $("list").innerHTML = ""; $("more").hidden = true; return; }
+  const opp = {}; TODAY.games.forEach(g => { opp[g.home] = g.away; opp[g.away] = g.home; });
+  const D = defense();
+  /* league 3P%, used to pull each shooter's season % a little toward normal (100 phantom attempts) */
+  let lm = 0, la = 0; players.forEach(p => p.games.forEach(g => { lm += g.FG3M; la += g.FG3A; }));
+  const lg = la ? lm / la : 0.36;
+  /* prices for threes rungs: Novig first, then DK, then FD, no-vig where both sides are known */
+  const price = {};
+  if(PROPS) for(const r of PROPS.props){
+    if(r.stat !== "FG3M" || r.at_least < 1 || r.at_least > 3) continue;
+    const p = matchPlayer(r.player); if(!p) continue;
+    const key = p.id + "|" + r.at_least, rank = {novig: 0, draftkings: 1, fanduel: 2}[r.book] ?? 3, cur = price[key];
+    if(!cur || rank < cur.rank || (rank === cur.rank && r.fair != null)) price[key] = {rank, book: r.book, v: r.fair ?? r.prob};
+  }
+  const BOOK = {novig: "Novig", draftkings: "DK", fanduel: "FD"};
+  const res = [];
+  for(const p of players){
+    if(!opp[p.team]) continue;   /* tonight's slate only */
+    if(teams.size && !teams.has(p.team)) continue;
+    if(term && !p.name.toLowerCase().includes(term)) continue;
+    const g = p.games; if(g.length < 3) continue;
+    const sa = g.reduce((s, x) => s + x.FG3A, 0), sm = g.reduce((s, x) => s + x.FG3M, 0), avgA = sa / g.length;
+    const l10 = g.slice(-10), l5 = g.slice(-5), avgA10 = mean(l10.map(x => x.FG3A));
+    if(Math.max(avgA, avgA10) < 3) continue;   /* skip bigs who take one three a night */
+    const pct = (sm + 100 * lg) / (sa + 100);
+    /* real odds in a window = average over his actual attempts in each game, so 2-attempt nights count */
+    const odds = (gs, kk) => mean(gs.map(x => atLeast(x.FG3A, pct, kk)));
+    const rows = [1, 2, 3].map(kk => { const s = odds(g, kk), a = odds(l10, kk), b = odds(l5, kk), avg = (s + a + b) / 3, pr = price[p.id + "|" + kk]; return {kk, s, a, b, avg, pr}; });
+    const flag = gs => { const z = gs.filter(x => x.FG3M === 0).length, lo = gs.filter(x => x.FG3M > 0 && x.FG3A <= 0.5 * avgA).length; return {z, lo, cls: z ? "zero" : lo ? "low" : ""}; };
+    const f10 = flag(l10), f5 = flag(l5), row = rows[k - 1];
+    res.push({p, rows, f10, f5, pct, exp10: avgA10 * pct, exp5: mean(l5.map(x => x.FG3A)) * pct, avgA, l10, o: opp[p.team],
+      odds: row.avg, gap: row.pr ? row.avg - row.pr.v : null});
+  }
+  const by = {gap: r => r.gap == null ? 9 : -r.gap, odds: r => -r.odds, exp: r => -r.exp10, clean: r => (r.f10.z * 2 + r.f10.lo) - r.odds};
+  res.sort((a, b) => by[sortKey](a) - by[sortKey](b) || b.odds - a.odds);
+  const pc = x => Math.round(x * 100) + "%";
+  $("summary").textContent = `${res.length} shooters in tonight's games, sorted at ${k}+. Real odds use his attempts in each game and his season 3P% (pulled slightly toward the league's ${pc(lg)}). Red column: a game with no threes made. Yellow: a low-volume game (half his usual attempts or fewer). Tap a name for his Threes card.`;
+  $("list").innerHTML = res.slice(0, shown).map((r, i) => {
+    const td = (v, cls) => `<td class="${cls || ""}">${pc(v)}</td>`;
+    const tr = r.rows.map(x => `<tr${x.kk === k ? ' style="font-weight:700"' : ""}><td>${x.kk}+</td>${td(x.s)}${td(x.a, r.f10.cls)}${td(x.b, r.f5.cls)}<td class="avg">${pc(x.avg)}</td><td>${x.pr ? pc(x.pr.v) + ` <span style="color:var(--muted);font-size:11px">${BOOK[x.pr.book] || x.pr.book}</span>` : "–"}</td></tr>`).join("");
+    const dl = D.avg[r.o] != null ? ` · ${r.o} allows ${fmt(D.avg[r.o])} 3PA (${ord(D.rank[r.o])} most)` : "";
+    const fl = (f, n) => f.z || f.lo ? `<span style="color:${f.z ? "var(--miss)" : "var(--warn)"}">L${n}: ${[f.z ? f.z + " with no makes" : "", f.lo ? f.lo + " low-volume" : ""].filter(Boolean).join(", ")}</span>` : `<span style="color:var(--hit)">L${n}: clean</span>`;
+    return `<div class="row"><div class="name">${i + 1}. <span class="jump" data-pid="${r.p.id}">${r.p.name}</span>, ${teamTag(r.p.team)}</div>
+      <div class="cline">Tonight vs ${r.o}${dl}</div>
+      <table class="tt"><tr><th></th><th>Season</th><th>L10</th><th>L5</th><th>Avg</th><th>Price</th></tr>${tr}</table>
+      <div class="cline">Expected threes: L10 ${fmt(r.exp10)} · L5 ${fmt(r.exp5)} (${fmt(r.avgA)} 3PA a game, ${pc(r.pct)} adjusted)</div>
+      <div class="cline">${fl(r.f10, 10)} · ${fl(r.f5, 5)}</div>
+      <div class="cline" style="color:var(--muted)">Last 10: ${r.l10.map(x => x.FG3M + "/" + x.FG3A).join(", ")}</div></div>`;
+  }).join("") || `<div class="empty"><h2>No shooters</h2><p>Nobody in tonight's games averages 3 or more threes a game, or the team picker or search is hiding them.</p></div>`;
+  $("more").hidden = res.length <= shown;
+}
+function jumpTo(pid){
+  focusId = pid; focusPrevStat = focusPrevStat ?? $("stat").value;
+  $("stat").value = "FG3M"; view = "dots"; syncViews(); shown = 60; render();
+  const row = $("list").querySelector(".row"); if(row){ row.classList.add("open"); row.scrollIntoView({block: "start"}); }
+}
+
 function render(){
+  if(view === "threes") return renderThrees();
   if(view === "prices") return renderPrices();
   if(view === "custom") return renderCustom();
   if(view === "scan") return renderScan();
   savePrefs();
   const {out, line, stat, eff, projMin} = compute();
   const label = $("stat").selectedOptions[0].textContent;
-  $("summary").textContent = early + `${out.length} players match` +
+  if(focusId){ $("summary").textContent = "From 3PT: all of his games, filters off. Tap 3PT to go back, or change any filter to see the full list."; }
+  else $("summary").textContent = early + `${out.length} players match` +
     (line === null ? `. Type a line at the top to see hit rates.` : ` for ${label} ${lineText(line)}.`) +
     (eff !== $("sort").value ? " Sorted by floor ratio." : "");
   const list = out.slice(0, shown).map((r, i) => {
@@ -779,10 +868,10 @@ $("toggle").onclick = () => {
   const open = $("filters").classList.toggle("open");
   $("toggle").setAttribute("aria-expanded", open);
 };
-["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","dropShort","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","cLow","cLowN","pLo","pHi","pGap","pGames"].forEach(id =>
-  $(id).addEventListener("input", () => { shown = 60; render(); }));
+["stat","line","minMin","maxMin","minTot","projMin","minGames","maxDuds","sort","search","dropShort","scanMode","cStat","cMin","cMax","cDuds","c3pa","cGames","cRole","cLow","cLowN","tRung","tSort","pLo","pHi","pGap","pGames"].forEach(id =>
+  $(id).addEventListener("input", () => { if(focusId && id !== "line"){ focusId = null; focusPrevStat = null; } shown = 60; render(); }));
 $("more").onclick = () => { shown += 60; render(); };
-function syncViews(){ document.querySelectorAll(".views button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === view)); $("scanbar").hidden = view !== "scan"; $("scanstats").hidden = view !== "scan"; $("optsToggle").hidden = view !== "custom" && view !== "prices"; $("optsToggle").textContent = optsOpen ? "Hide options" : "Show options"; $("optsToggle").setAttribute("aria-expanded", optsOpen); $("custombar").hidden = view !== "custom" || !optsOpen; $("pricebar").hidden = view !== "prices" || !optsOpen; $("pricestats").hidden = view !== "prices" || !optsOpen; $("stat").disabled = $("line").disabled = view === "scan" || view === "custom" || view === "prices"; }
+function syncViews(){ document.querySelectorAll(".views button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === view)); $("scanbar").hidden = view !== "scan"; $("tbar").hidden = view !== "threes"; $("scanstats").hidden = view !== "scan"; $("optsToggle").hidden = view !== "custom" && view !== "prices"; $("optsToggle").textContent = optsOpen ? "Hide options" : "Show options"; $("optsToggle").setAttribute("aria-expanded", optsOpen); $("custombar").hidden = view !== "custom" || !optsOpen; $("pricebar").hidden = view !== "prices" || !optsOpen; $("pricestats").hidden = view !== "prices" || !optsOpen; $("stat").disabled = $("line").disabled = view === "scan" || view === "custom" || view === "prices" || view === "threes"; }
 function renderTeams(){
   const all = [...new Set(players.map(p => p.team).filter(Boolean))].sort();
   for(const t of [...teams]) if(!all.includes(t)) teams.delete(t);
@@ -814,8 +903,8 @@ $("pStatChips").addEventListener("click", e => {
 $("allPStats").onclick = () => { priceStats.clear(); renderPriceChips(); shown = 60; if(players.length) render(); else savePrefs(); };
 $("allStats").onclick = () => { scanStats.clear(); renderStatChips(); shown = 60; if(players.length) render(); else savePrefs(); };
 $("clearTeams").onclick = () => { teams.clear(); renderTeams(); shown = 60; render(); };
-document.querySelectorAll(".views button").forEach(b => b.onclick = () => { view = b.dataset.view; syncViews(); if(players.length) render(); else savePrefs(); });
-$("list").addEventListener("click", e => { const row = e.target.closest(".row"); if(row) row.classList.toggle("open"); });
+document.querySelectorAll(".views button").forEach(b => b.onclick = () => { if(focusId){ focusId = null; if(focusPrevStat){ $("stat").value = focusPrevStat; } focusPrevStat = null; } view = b.dataset.view; syncViews(); if(players.length) render(); else savePrefs(); });
+$("list").addEventListener("click", e => { const j = e.target.closest(".jump"); if(j){ e.stopPropagation(); jumpTo(j.dataset.pid); return; } const row = e.target.closest(".row"); if(row) row.classList.toggle("open"); });
 $("list").addEventListener("keydown", e => {
   if((e.key === "Enter" || e.key === " ") && e.target.classList.contains("row")){ e.preventDefault(); e.target.classList.toggle("open"); }
 });
