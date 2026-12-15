@@ -165,6 +165,22 @@ def fetch_props(out_dir):
     return len(rows)
 
 
+def fetch_injuries(out_dir):
+    """NBA injury report from PropLine (ESPN plus the NBA's official designations). One request."""
+    key = os.environ.get("PROPLINE_KEY")
+    if not key:
+        return 0
+    from propline import PropLine
+    r = PropLine(key).get_injuries("basketball_nba")
+    keep = ("player_name", "team_abbr", "status", "status_code", "official_status", "official_game_at",
+            "expected_return", "status_since", "injury_type", "detail")
+    rows = [{k: p.get(k) for k in keep} for p in (r or {}).get("players", [])]
+    with open(os.path.join(out_dir, "injuries.json"), "w") as f:
+        json.dump({"updated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "players": rows},
+                  f, separators=(",", ":"))
+    return len(rows)
+
+
 def parse_log(pid, name, data, roster_team="", pos=""):
     labels = data.get("labels", [])
     meta = data.get("events", {})
@@ -259,6 +275,11 @@ def main():
             print(f"Props: {n} prices saved")
         except Exception as e:
             print(f"Couldn't load prop prices: {e}")
+        try:   # a failure here never stops the daily data
+            n = fetch_injuries(out_dir)
+            print(f"Injuries: {n} players listed")
+        except Exception as e:
+            print(f"Couldn't load injuries: {e}")
         with open(os.path.join(out_dir, "latest.json"), "w") as f:
             json.dump({"file": fname, "season": SEASON, "rows": len(all_rows),
                        "updated": datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z"}, f)
