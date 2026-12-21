@@ -165,6 +165,46 @@ def fetch_props(out_dir):
     return len(rows)
 
 
+TEAM_ABBR = {"Hawks": "ATL", "Celtics": "BOS", "Nets": "BKN", "Hornets": "CHA", "Bulls": "CHI", "Cavaliers": "CLE",
+             "Mavericks": "DAL", "Nuggets": "DEN", "Pistons": "DET", "Warriors": "GS", "Rockets": "HOU", "Pacers": "IND",
+             "Clippers": "LAC", "Lakers": "LAL", "Grizzlies": "MEM", "Heat": "MIA", "Bucks": "MIL", "Timberwolves": "MIN",
+             "Pelicans": "NO", "Knicks": "NY", "Thunder": "OKC", "Magic": "ORL", "76ers": "PHI", "Suns": "PHX",
+             "Blazers": "POR", "Kings": "SAC", "Spurs": "SA", "Raptors": "TOR", "Jazz": "UTAH", "Wizards": "WSH"}
+
+
+def fetch_spreads(out_dir):
+    """Tonight's point spreads from PropLine, one bulk request. Saved per team in ESPN abbreviations:
+    {"SA": -11.5, "NO": 11.5} means San Antonio is an 11.5-point favorite."""
+    key = os.environ.get("PROPLINE_KEY")
+    if not key:
+        return 0
+    from propline import PropLine
+    now = datetime.datetime.now(datetime.timezone.utc)
+    evs = PropLine(key).get_odds("basketball_nba", markets=["spreads"], bookmakers=["novig", "draftkings", "fanduel"])
+    evs = evs.get("data", evs) if isinstance(evs, dict) else evs
+    spreads = {}
+    for e in evs or []:
+        try:
+            t = datetime.datetime.fromisoformat(str(e.get("commence_time")).replace("Z", "+00:00"))
+        except Exception:
+            continue
+        if not (now - datetime.timedelta(hours=2) <= t <= now + datetime.timedelta(hours=30)):
+            continue
+        books = {b.get("key"): b for b in e.get("bookmakers", [])}
+        for bk in ("novig", "draftkings", "fanduel"):   # first book that has a spread wins
+            m = next((m for m in books.get(bk, {}).get("markets", []) if m.get("key") == "spreads"), None)
+            outs = [o for o in (m or {}).get("outcomes", []) if o.get("point") is not None]
+            if len(outs) == 2:
+                for o in outs:
+                    ab = TEAM_ABBR.get(str(o.get("name", "")).split()[-1])
+                    if ab:
+                        spreads[ab] = float(o["point"])
+                break
+    with open(os.path.join(out_dir, "spreads.json"), "w") as f:
+        json.dump({"updated": now.isoformat(timespec="seconds"), "spreads": spreads}, f, separators=(",", ":"))
+    return len(spreads) // 2
+
+
 def fetch_injuries(out_dir):
     """NBA injury report from PropLine (ESPN plus the NBA's official designations). One request."""
     key = os.environ.get("PROPLINE_KEY")
@@ -275,6 +315,11 @@ def main():
             print(f"Props: {n} prices saved")
         except Exception as e:
             print(f"Couldn't load prop prices: {e}")
+        try:   # a failure here never stops the daily data
+            n = fetch_spreads(out_dir)
+            print(f"Spreads: {n} games")
+        except Exception as e:
+            print(f"Couldn't load spreads: {e}")
         try:   # a failure here never stops the daily data
             n = fetch_injuries(out_dir)
             print(f"Injuries: {n} players listed")
