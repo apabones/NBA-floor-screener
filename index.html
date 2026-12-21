@@ -232,6 +232,7 @@ svg.ring{display:block;width:190px;height:190px;margin:6px auto 0}
     <div class="summary" id="summary"></div>
     <div id="list"></div>
     <button class="more" id="more" hidden>Show more players</button>
+    <p class="note" id="credit" hidden></p>
   </div>
 </main>
 
@@ -505,7 +506,7 @@ function volumeLine(p){
   const ma = g.reduce((s, x) => s + x.FG3M, 0), aa = g.reduce((s, x) => s + x.FG3A, 0);
   const low = Math.min(...a), avgA = aa / g.length;
   return `<div class="trend" style="font-size:13.5px">3PA last ${last.length}: ${a.join(", ")}${low < avgA * 0.7 ? ` <span class="tag eff">low-volume game in there</span>` : ""}<br>
-    3P% last ${last.length}: ${at ? Math.round(m / at * 100) : 0}% · season ${aa ? Math.round(ma / aa * 100) : 0}% on ${fmt(avgA)} attempts a game</div>`;
+    3P% last ${last.length}: ${at ? Math.round(m / at * 100) : 0}% · season ${aa ? Math.round(ma / aa * 100) : 0}% on ${fmt(avgA)} attempts a game${openLine(p) ? `<br>${openLine(p)}` : ""}</div>`;
 }
 
 /* ---------- scan ---------- */
@@ -611,21 +612,98 @@ let INJ = null;     /* injury report, from data/injuries.json */
 let TODAY = null;   /* tonight's matchups, from data/today.json when hosted on GitHub */
 let SPREADS = null; /* tonight's point spreads by team, from data/spreads.json: {"SA": -11.5, "NO": 11.5} */
 let RISK = null;    /* cached per data load: opponent map and 3PA-allowed ranks */
+let SHOOT = null;   /* threes by closest defender, from data/shooting.json: players and defenses, [very tight, tight, open, wide open, games] */
+let OPEN = null;    /* cached lookups built from SHOOT */
+let TRACK_NOTE = "";   /* credit line, or why the tracking tags are off */
+function openData(){
+  if(OPEN || !SHOOT) return OPEN;
+  /* stale-data failsafe: the mirror is a hobby project, so check it is still updating before trusting it */
+  const src = SHOOT.source_updated ? new Date(SHOOT.source_updated) : null, srcTxt = src ? src.toLocaleDateString() : "unknown date";
+  const tg = {}; for(const p of players) for(const g of p.games){ if(g.team && g.gid) (tg[g.team] = tg[g.team] || new Set()).add(g.gid); }
+  const lags = Object.entries(SHOOT.teams || {}).filter(([t]) => tg[t]).map(([t, v]) => tg[t].size - v[4]).sort((a, b) => a - b);
+  const lag = lags.length ? lags[Math.floor(lags.length / 2)] : 0;
+  const ageDays = src ? (Date.now() - src) / 864e5 : 0;
+  if(ageDays > 3 || lag >= 3){
+    TRACK_NOTE = `Tracking data is stale (last updated ${srcTxt}${lag >= 3 ? `, ${lag} games behind` : ""}), so the open-shot, passing and fading tags are off.`;
+    return null;
+  }
+  TRACK_NOTE = `Tracking data: NBA.com via github.com/gabriel1200/site_Data (updated ${srcTxt}).`;
+  const pl = {}; for(const [n, v] of Object.entries(SHOOT.players || {})) pl[pnorm(n)] = v;
+  const rp = {}; for(const [n, v] of Object.entries(SHOOT.recent || {})) rp[pnorm(n)] = v;
+  const tot = v => v[0] + v[1] + v[2] + v[3];
+  const shares = Object.values(pl).filter(v => v[4] > 0 && tot(v) / v[4] >= 3).map(v => v[3] / tot(v)).sort((a, b) => a - b);
+  const tpg = Object.entries(SHOOT.teams || {}).map(([t, v]) => [t, v[3] / (v[4] || 1)]).sort((a, b) => b[1] - a[1]);
+  /* passes received per 36 among rotation players (15+ minutes a game) */
+  const recv = Object.values(pl).filter(v => v.length >= 10 && v[9] > 0 && v[8] / v[9] >= 15).map(v => v[7] / v[8] * 36).sort((a, b) => a - b);
+  const recvPct = x => recv.length ? recv.filter(y => y <= x).length / recv.length : 0;
+  OPEN = {pl, rp, recv15: recv.length ? quant(recv, 0.15) : null, recvPct, p10: quant(shares, 0.1), p25: quant(shares, 0.25), med: quant(shares, 0.5), tpg: Object.fromEntries(tpg), rank: Object.fromEntries(tpg.map((x, i) => [x[0], i + 1])), n: tpg.length};
+  return OPEN;
+}
+/* the same three numbers from any tracking array (season or last two weeks) */
+const woOf = v => { const t = v[0] + v[1] + v[2] + v[3]; return t >= 10 ? v[3] / t : null; };            /* need 10+ tracked threes */
+const csOf = v => { if(v.length < 7) return null; const t = v[5] + v[6]; return t >= 10 ? v[5] / t : null; };
+const rcOf = v => (v.length < 10 || !v[9] || v[8] / v[9] < 15) ? null : v[7] / v[8] * 36;             /* rotation players only */
+function openShare(p){ const O = openData(), v = O && O.pl[pnorm(p.name)]; return v ? woOf(v) : null; }
+/* last two weeks, when he has played 4+ games in it */
+function recentOf(p){ const O = openData(), v = O && O.rp[pnorm(p.name)]; return v && v[9] >= 4 ? v : null; }
+function fadeText(p){
+  const O = openData(), s = O && O.pl[pnorm(p.name)], r = recentOf(p); if(!s || !r) return "";
+  const parts = [], pc = x => Math.round(x * 100) + "%";
+  const rs = rcOf(s), rr = rcOf(r); if(rs != null && rr != null && rr <= 0.8 * rs) parts.push(`${fmt(rr)} catches per 36 (season ${fmt(rs)})`);
+  const ws = woOf(s), wr = woOf(r); if(ws != null && wr != null && ws - wr >= 0.10) parts.push(`${pc(wr)} wide open (season ${pc(ws)})`);
+  const cs = csOf(s), cr = csOf(r); if(cs != null && cr != null && cs - cr >= 0.15) parts.push(`${pc(cr)} off the catch (season ${pc(cs)})`);
+  return parts.join(", ");
+}
+function recvPer36(p){ const O = openData(), v = O && O.pl[pnorm(p.name)]; return v ? rcOf(v) : null; }   /* passes he receives per 36 */
+function catchShare(p){ const O = openData(), v = O && O.pl[pnorm(p.name)]; return v ? csOf(v) : null; }   /* share of his threes off a pass */
+function openLine(p){
+  const sh = openShare(p), O = openData(); if(sh == null) return "";
+  const cs = catchShare(p);
+  const r = recentOf(p), wr = r ? woOf(r) : null;
+  return `Wide open on ${Math.round(sh * 100)}% of his threes${wr != null ? `, ${Math.round(wr * 100)}% last 2 weeks` : ""} (median shooter ${Math.round(O.med * 100)}%)` + (cs != null ? ` · ${Math.round(cs * 100)}% off the catch` : "");
+}
 /* Two warnings a leg can carry tonight:
    blowout risk: his team's spread is 10 or more either way, so starters may sit the 4th quarter.
    few threes: the opponent ranks in the bottom 8 for 3PA allowed. Shown on threes legs, and on points legs for shooters (40%+ of his shots are threes). */
+/* ---------- personal notes: what you see on TV that no stat catches; saved on this device ---------- */
+let NOTES = {};
+try{ NOTES = JSON.parse(localStorage.getItem("nbafloor-notes") || "{}") || {}; }catch(e){ NOTES = {}; }
+function saveNotes(){ try{ localStorage.setItem("nbafloor-notes", JSON.stringify(NOTES)); }catch(e){} }
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+function noteTag(p){ const n = NOTES[p.id]; return n ? ` <span class="tag mins">📝 ${esc(n)}</span>` : ""; }
+function noteBox(p){
+  return `<div class="cline" style="margin-top:6px"><input class="note-in" data-pid="${p.id}" value="${esc(NOTES[p.id] || "")}" placeholder="Your note on ${esc(p.name)}, e.g. ignored on the weak side" style="width:100%;font:500 14px Barlow,sans-serif;padding:7px;border-radius:8px;border:1px solid var(--rule);background:transparent;color:inherit"></div>`;
+}
+
 function riskTags(p, stat){
-  if(!TODAY || !(TODAY.games || []).length) return "";
+  const note = noteTag(p);
+  if(!TODAY || !(TODAY.games || []).length) return note;
   if(!RISK){ const opp = {}; TODAY.games.forEach(g => { opp[g.home] = g.away; opp[g.away] = g.home; }); RISK = {opp, D: defense()}; }
-  const o = RISK.opp[p.team]; if(!o) return "";
-  let out = "";
+  const o = RISK.opp[p.team]; if(!o) return note;
+  let out = note;
   const sp = SPREADS ? SPREADS[p.team] : null;
   if(sp != null && Math.abs(sp) >= 10) out += ` <span class="tag warn">blowout risk (${sp > 0 ? "+" : ""}${fmt(sp)})</span>`;
-  const rk = RISK.D.rank[o], n = RISK.D.n;
-  if(rk && rk > n - 8){
-    const g = p.games, fga = g.reduce((s, x) => s + (x.FGA || 0), 0), fg3a = g.reduce((s, x) => s + x.FG3A, 0);
-    const shooter = fga > 0 && fg3a / fga >= 0.4;
-    if(stat === "FG3M" || stat === "FG3A" || (shooter && /^(PTS|PRA|PR|PA)$/.test(stat))) out += ` <span class="tag warn">${o} allows few 3PA (#${rk} of ${n})</span>`;
+  const g = p.games, fga = g.reduce((s, x) => s + (x.FGA || 0), 0), fg3a = g.reduce((s, x) => s + x.FG3A, 0);
+  const shooter = fga > 0 && fg3a / fga >= 0.4;
+  if(stat === "FG3M" || stat === "FG3A" || (shooter && /^(PTS|PRA|PR|PA)$/.test(stat))){
+    const O = openData();
+    if(O && O.rank[o]){
+      /* tracking data: the opponent ranks in the bottom 8 for wide-open threes allowed (closest defender 6+ feet) */
+      if(O.rank[o] > O.n - 8) out += ` <span class="tag warn">${o} allows few open 3s (#${O.rank[o]} of ${O.n})</span>`;
+    } else {
+      const rk = RISK.D.rank[o], n = RISK.D.n;   /* fallback when the tracking file is missing: total 3PA allowed */
+      if(rk && rk > n - 8) out += ` <span class="tag warn">${o} allows few 3PA (#${rk} of ${n})</span>`;
+    }
+    /* his own threes are mostly contested: bottom 10% of shooters for wide-open share */
+    const sh = openShare(p), cs = catchShare(p);
+    if(O && sh != null && sh <= O.p10) out += ` <span class="tag warn">contested shooter (${Math.round(sh * 100)}% wide open)</span>`;
+    /* fading: his last two weeks fell well below his season (catches, open looks or catch-and-shoot share) */
+    const fd = fadeText(p); if(fd) out += ` <span class="tag warn">fading last 2 wks: ${fd}</span>`;
+    /* rarely passed to: bottom 15% of rotation players for passes received per 36 minutes */
+    const rc = recvPer36(p);
+    if(O && rc != null && O.recv15 != null && rc <= O.recv15) out += ` <span class="tag warn">rarely passed to (${fmt(rc)} catches per 36, bottom ${Math.max(1, Math.round(O.recvPct(rc) * 100))}%)</span>`;
+    /* contested spot-up: lives off the catch (80%+) but defenses stay home on him (bottom quarter for wide-open share) */
+    else if(O && sh != null && cs != null && cs >= 0.8 && sh <= O.p25) out += ` <span class="tag warn">contested spot-up (${Math.round(cs * 100)}% off the catch, ${Math.round(sh * 100)}% wide open)</span>`;
   }
   return out;
 }
@@ -684,7 +762,7 @@ function renderCustom(){
     const m3 = r.p.games.reduce((s, g) => s + g.FG3M, 0), at = r.p.games.reduce((s, g) => s + g.FG3A, 0);
     return `<div class="row"><div class="name">${i + 1}. ${r.p.name}, ${teamTag(r.p.team)} ${r.p.pos || ""}${r.rk < 99 ? ` · ${ord(r.rk)} scorer` : ""}${riskTags(r.p, k)}</div>
       <div class="cline"><b>${r.hits} of ${r.n}</b> games at ${fmt(r.line)}+ · avg ${fmt(r.avg)} · usual range ${fmt(r.p10)} to ${fmt(r.p90)} · duds ${r.duds}</div>
-      <div class="cline">Minutes ${fmt(mean(r.mins))} a game, low ${fmt(Math.min(...r.mins))}${threes ? ` · 3PA ${fmt(r.a3)} · 3P% ${at ? Math.round(m3 / at * 100) : 0}%` : ""}</div>${threes || o ? dl : ""}
+      <div class="cline">Minutes ${fmt(mean(r.mins))} a game, low ${fmt(Math.min(...r.mins))}${threes ? ` · 3PA ${fmt(r.a3)} · 3P% ${at ? Math.round(m3 / at * 100) : 0}%` : ""}</div>${threes && openLine(r.p) ? `<div class="cline">${openLine(r.p)}</div>` : ""}${threes || o ? dl : ""}
       <div class="cline">${(() => { const lc = (lo, arr) => `<b style="color:${lo < r.line ? "var(--miss)" : "var(--hit)"}">${fmt(lo)}</b> (${arr.filter(x => x >= r.line).length} of ${arr.length} at ${fmt(r.line)}+)`;
         return `Low last 5: ${lc(r.low5, r.r5)} · last 10: ${lc(r.low10, r.r10)}`; })()}</div>
       <div class="cline" style="color:var(--muted)">Last ${Math.min(8, r.v.length)}: ${r.v.slice(-8).map(x => fmt(x)).join(", ")}</div></div>`;
@@ -845,7 +923,7 @@ function renderThrees(){
       ${r.swaps.map(z => { const sg = v => (v >= 0 ? "+" : "") + Math.round(v * 100), even = Math.abs(z.edge) < 0.03, good = z.edge > 0;   /* within 3 points is noise */
         return `<div class="cline" style="margin-top:6px"><b>Swap ${z.kk}+ threes → ${z.at}+ pts</b> <span style="color:${even ? "var(--muted)" : good ? "var(--hit)" : "var(--miss)"};font-weight:600">${even ? "≈ about even" : good ? "✓ swap" : "✗ keep threes"}</span><br>
         <span style="color:var(--muted)">Costs ${sg(z.cost)} (${pc(z.tp.v)} → ${pc(z.pq.v)} ${BOOK[z.pq.book] || z.pq.book}) · Hits ${sg(z.more)} (${pc(z.tr)} → ${pc(z.pr)}, ${z.hits} of ${z.n}) · Bailout ${z.bail} of ${z.nc}</span></div>`; }).join("")}
-      <div class="cline">Expected threes: L10 ${fmt(r.exp10)} · L5 ${fmt(r.exp5)} (${fmt(r.avgA)} 3PA a game, ${pc(r.pct)} adjusted)</div>
+      <div class="cline">Expected threes: L10 ${fmt(r.exp10)} · L5 ${fmt(r.exp5)} (${fmt(r.avgA)} 3PA a game, ${pc(r.pct)} adjusted)</div>${openLine(r.p) ? `<div class="cline">${openLine(r.p)}</div>` : ""}
       <div class="cline">${fl(r.f10, 10)} · ${fl(r.f5, 5)}</div>
       <div class="cline" style="color:var(--muted)">Last 10: ${r.l10.map(x => x.FG3M + "/" + x.FG3A).join(", ")}</div></div>`;
   }).join("") || `<div class="empty"><h2>No shooters</h2><p>Nobody in tonight's games averages 3 or more threes a game, or the team picker or search is hiding them.</p></div>`;
@@ -960,9 +1038,25 @@ function renderBest(){
   const cauHtml = CAUTION.list.map(c => `<div class="bb"><b>${c.s.name}</b> (${c.s.team}) missed the last ${c.miss} games, ${c.status}.
     ${c.mates.map(({t, w, wo}) => { const f = k => `${fmt(mean(wo.map(g => g[k])))} without, ${fmt(mean(w.map(g => g[k])))} with`;
       return `<div class="sub">${t.name}: 3PA ${f("FG3A")} · PRA ${f("PRA")} · min ${f("min")}${few(wo.length)}${few(w.length)}</div>`; }).join("")}</div>`).join("");
+  /* clean threes: every priced 2+ threes leg tonight whose player carries no warning, no caution and no personal note */
+  const clean = [];
+  for(const x of Object.values(px)){
+    if(x.stat !== "FG3M" || x.at !== 2) continue;
+    const p = x.p, g = p.games; if(g.length < minG) continue;
+    if(CAUTION.tag[p.id] || NOTES[p.id] || /tag warn/.test(riskTags(p, "FG3M"))) continue;
+    const sa = g.reduce((s, z) => s + z.FG3A, 0), sm = g.reduce((s, z) => s + z.FG3M, 0), pct = (sm + 100 * lg) / (sa + 100);
+    const odds = gs => mean(gs.map(z => atLeast(z.FG3A, pct, 2)));
+    const real = (odds(g) + odds(g.slice(-10)) + odds(g.slice(-5))) / 3, l10 = g.slice(-10);
+    clean.push({x, real, gap: real - x.v, v6: l10.filter(z => z.FG3A >= 6).length, n10: l10.length, s6: g.filter(z => z.FG3A >= 6).length, n: g.length, m2: l10.filter(z => z.FG3M >= 2).length});
+  }
+  /* for combos: the likeliest clean legs that aren't overpriced (real odds at or above the price) */
+  const cleanOk = clean.filter(r => r.gap >= 0).sort((a, b) => b.real - a.real);
+  const cleanHtml = cleanOk.slice(0, 10).map(r => `<div class="bb">${nm(r.x)} 2+ threes: real ${pc(r.real)} vs ${pc(r.x.v)} ${BOOK[r.x.book] || r.x.book} <b style="color:${r.gap >= 0 ? "var(--hit)" : "var(--miss)"}">(gap ${sg(r.gap)})</b>${thin(r.x) ? ` <span class="tag eff">thin Novig $${Math.round(r.x.liq)}</span>` : ""}
+    <div class="sub">${r.x.p.team} · 2+ in ${r.m2} of last ${r.n10} · 6+ 3PA in ${r.v6} of last ${r.n10} (${r.s6} of ${r.n} season)</div></div>`).join("");
   const sec = (h, body, empty) => `<div class="row" style="cursor:default"><div class="bh">${h}</div>${body || `<div class="sub" style="color:var(--muted)">${empty}</div>`}</div>`;
   $("summary").textContent = `Tonight's outliers: top 5% of ${cush.length} priced threes rungs for cushion and ${gaps.length} priced lines for gap, prices 5 to 75%, ${minG}+ games, season and last 5 must agree. Prices as of ${new Date(PROPS.updated).toLocaleString()}.` + (INJ ? "" : " Injury report not loaded yet.");
   $("list").innerHTML = sec("Cushion (threes)", cHtml, "No cushion outliers tonight.") + sec("Price gap", gHtml, "No price-gap outliers tonight.") +
+    sec("Clean threes: 2+ with no flags, likeliest first", cleanHtml, "No fairly priced 2+ threes legs without a flag tonight.") +
     sec("Caution: starters who may return", cauHtml, INJ ? "No returning starters with priced teammates." : "None found, or the injury report isn't loaded yet.");
   $("more").hidden = true;
 }
@@ -974,6 +1068,11 @@ function jumpTo(pid, stat){
 }
 
 function render(){
+  renderView();
+  openData();
+  const c = $("credit"); c.textContent = SHOOT ? TRACK_NOTE : ""; c.hidden = !SHOOT || $("results").hidden;
+}
+function renderView(){
   if(view === "best") return renderBest();
   if(view === "threes") return renderThrees();
   if(view === "prices") return renderPrices();
@@ -1002,7 +1101,7 @@ function render(){
       </div>
       ${(stat === "FG3M" || stat === "FG3A") ? volumeLine(r.p) : ""}
       ${view === "curve" ? curve(r, line) : view === "ring" ? ring(r, line) : strip(r, line)}
-      ${ladder(r)}
+      ${ladder(r).replace(/<\/div>$/, noteBox(r.p) + "</div>")}
     </div>`;
   }).join("");
   $("list").innerHTML = list || `<div class="empty"><h2>No players match</h2><p>Lower the minutes or games filter, raise max dud games, or clear the search.</p></div>`;
@@ -1016,7 +1115,7 @@ function useText(name, text){
   players = build(rows);
   matchCache = new Map();
   teamThrees();
-  RISK = null;
+  RISK = null; OPEN = null;
   const maxG = players.reduce((m, p) => Math.max(m, p.games.length), 0);
   early = "";
   if(maxG < (parseInt($("minGames").value) || 1)){
@@ -1078,7 +1177,10 @@ $("allPStats").onclick = () => { priceStats.clear(); renderPriceChips(); shown =
 $("allStats").onclick = () => { scanStats.clear(); renderStatChips(); shown = 60; if(players.length) render(); else savePrefs(); };
 $("clearTeams").onclick = () => { teams.clear(); renderTeams(); shown = 60; render(); };
 document.querySelectorAll(".views button").forEach(b => b.onclick = () => { if(focusId){ focusId = null; if(focusPrevStat){ $("stat").value = focusPrevStat; } focusPrevStat = null; } view = b.dataset.view; syncViews(); if(players.length) render(); else savePrefs(); });
-$("list").addEventListener("click", e => { const j = e.target.closest(".jump"); if(j){ e.stopPropagation(); jumpTo(j.dataset.pid, j.dataset.stat); return; } const row = e.target.closest(".row"); if(row) row.classList.toggle("open"); });
+$("list").addEventListener("input", e => { const t = e.target.closest(".note-in"); if(!t) return; const v = t.value.trim(); if(v) NOTES[t.dataset.pid] = v.slice(0, 80); else delete NOTES[t.dataset.pid]; saveNotes(); });
+$("list").addEventListener("change", e => { if(e.target.closest(".note-in")) render(); });
+$("list").addEventListener("keydown", e => { if(e.key === "Enter" && e.target.closest(".note-in")){ e.target.blur(); } }, true);
+$("list").addEventListener("click", e => { if(e.target.closest(".note-in")) return; const j = e.target.closest(".jump"); if(j){ e.stopPropagation(); jumpTo(j.dataset.pid, j.dataset.stat); return; } const row = e.target.closest(".row"); if(row) row.classList.toggle("open"); });
 $("list").addEventListener("keydown", e => {
   if((e.key === "Enter" || e.key === " ") && e.target.classList.contains("row")){ e.preventDefault(); e.target.classList.toggle("open"); }
 });
@@ -1101,6 +1203,7 @@ syncViews();
     try{ PROPS = await get("props.json", true); }catch(e){ PROPS = null; }
     try{ INJ = await get("injuries.json", true); }catch(e){ INJ = null; }
     try{ SPREADS = (await get("spreads.json", true)).spreads || null; }catch(e){ SPREADS = null; }
+    try{ SHOOT = await get("shooting.json", true); }catch(e){ SHOOT = null; }
     useText(meta.file, text);
     if(meta.updated) $("season").textContent += " · updated " + new Date(meta.updated).toLocaleDateString();
     return;

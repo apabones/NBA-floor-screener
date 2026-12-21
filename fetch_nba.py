@@ -205,6 +205,96 @@ def fetch_spreads(out_dir):
     return len(spreads) // 2
 
 
+SHOOT_DIRS = ["very_tight", "tight", "open", "wide_open"]          # closest defender 0-2, 2-4, 4-6, 6+ feet
+NBA_ABBR = {"GSW": "GS", "NYK": "NY", "NOP": "NO", "SAS": "SA", "UTA": "UTAH", "WAS": "WSH"}
+
+
+def get_text(url, timeout=30):
+    req = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8")
+
+
+MIRROR = "https://github.com/gabriel1200/site_Data.git"
+
+
+def parse_mirror(read):
+    """Season totals from the mirror's files. read(path) returns a file's text.
+    Players: [very tight, tight, open, wide open, games, catch-and-shoot 3PA, pull-up 3PA,
+              passes received, tracked minutes, tracked games]. Defenses: [very tight, tight, open, wide open, games]."""
+    players, teams = {}, {}
+    for i, d in enumerate(SHOOT_DIRS):
+        for kind, store, key in (("player_shooting", players, "PLAYER"), ("opp_shooting", teams, "TEAM")):
+            for r in csv.DictReader(read(f"{kind}/{d}.csv").splitlines()):
+                k = r[key] if kind == "player_shooting" else NBA_ABBR.get(r[key], r[key])
+                v = store.setdefault(k, [0.0] * (10 if kind == "player_shooting" else 5))
+                v[i] += num(r.get("3PA"))
+                v[4] = max(v[4], num(r.get("GP")))
+    for col, f in ((5, "cs.csv"), (6, "pullup.csv")):   # how he gets his threes: off a pass or off the dribble
+        for r in csv.DictReader(read("player_tracking/" + f).splitlines()):
+            players.setdefault(r["PLAYER"], [0.0] * 10)[col] += num(r.get("3PA"))
+    for r in csv.DictReader(read("player_tracking/passing.csv").splitlines()):   # how often teammates find him
+        v = players.setdefault(r["PLAYER"], [0.0] * 10)
+        v[7] += num(r.get("PassesReceived"))
+        v[8] += num(r.get("MIN"))
+        v[9] += num(r.get("GP"))
+    return players, teams
+
+
+def fetch_open_shooting(out_dir, window_days=14):
+    """Tracking numbers (closest defender, catch-and-shoot, passes received) for players and defenses.
+    NBA.com blocks cloud servers, so this reads github.com/gabriel1200/site_Data, a hobby project that
+    pulls NBA.com's tracking pages once a day. Its git history also gives the season totals from about
+    two weeks ago, so the page can show the last two weeks and spot players whose role is fading."""
+    import subprocess, tempfile
+    now = datetime.datetime.now(datetime.timezone.utc)
+    recent, source_updated, window_from = {}, None, None
+    try:
+        tmp = tempfile.mkdtemp()
+        since = (now - datetime.timedelta(days=window_days + 10)).date().isoformat()
+        subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", f"--shallow-since={since}", MIRROR, tmp],
+                       check=True, timeout=240)
+        log = subprocess.run(["git", "-C", tmp, "log", "--format=%H %cI"], capture_output=True, text=True, check=True).stdout.split("\n")
+        commits = [(l.split()[0], datetime.datetime.fromisoformat(l.split()[1])) for l in log if l.strip()]
+        head_sha, source_updated = commits[0][0], commits[0][1]
+
+        def reader(sha):
+            return lambda path: subprocess.run(["git", "-C", tmp, "show", f"{sha}:{ESPN_SEASON}/{path}"],
+                                               capture_output=True, text=True, check=True).stdout
+        players, teams = parse_mirror(reader(head_sha))
+        old = next(((sha, t) for sha, t in commits if t <= source_updated - datetime.timedelta(days=window_days)), None)
+        if old:
+            old_players, _ = parse_mirror(reader(old[0]))
+            window_from = old[1].isoformat()
+            for n, v in players.items():   # last two weeks = today's season totals minus the totals back then
+                o = old_players.get(n, [0.0] * 10)
+                recent[n] = [round(a - b, 1) for a, b in zip(v, o)]
+    except Exception as e:
+        print(f"  Mirror history unavailable ({e}); using today's files only")
+        base = f"https://raw.githubusercontent.com/gabriel1200/site_Data/master/{ESPN_SEASON}/"
+        players, teams = parse_mirror(lambda path: get_text(base + path))
+    if len(teams) < 25 or len(players) < 200:
+        raise ValueError(f"only {len(teams)} teams and {len(players)} players, keeping yesterday's file")
+    with open(os.path.join(out_dir, "shooting.json"), "w") as f:
+        json.dump({"updated": now.isoformat(timespec="seconds"),
+                   "source": "NBA.com tracking via github.com/gabriel1200/site_Data",
+                   "source_updated": source_updated.isoformat() if source_updated else None,
+                   "window_from": window_from, "players": players, "teams": teams, "recent": recent},
+                  f, separators=(",", ":"))
+    return len(players)
+
+
+def probe_nba_stats():
+    """One quick request to NBA.com's stats API, only to log whether GitHub's servers can reach it."""
+    url = ("https://stats.nba.com/stats/leaguedashptstats?LeagueID=00&PerMode=Totals&PlayerOrTeam=Player"
+           f"&PtMeasureType=Possessions&Season={SEASON}&SeasonType=Regular%20Season&LastNGames=0&Month=0"
+           "&OpponentTeamID=0&PORound=0&TeamID=0")
+    h = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:72.0) Gecko/20100101 Firefox/72.0",
+         "Accept": "application/json, text/plain, */*", "Referer": "https://stats.nba.com/", "Origin": "https://www.nba.com"}
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=15) as r:
+        return r.status
+
+
 def fetch_injuries(out_dir):
     """NBA injury report from PropLine (ESPN plus the NBA's official designations). One request."""
     key = os.environ.get("PROPLINE_KEY")
@@ -315,6 +405,15 @@ def main():
             print(f"Props: {n} prices saved")
         except Exception as e:
             print(f"Couldn't load prop prices: {e}")
+        try:   # a failure here never stops the daily data
+            n = fetch_open_shooting(out_dir)
+            print(f"Open-shot data: {n} players")
+        except Exception as e:
+            print(f"Couldn't load open-shot data: {e}")
+        try:
+            print(f"NBA.com stats API reachable from here: status {probe_nba_stats()}")
+        except Exception as e:
+            print(f"NBA.com stats API not reachable from here: {e}")
         try:   # a failure here never stops the daily data
             n = fetch_spreads(out_dir)
             print(f"Spreads: {n} games")
