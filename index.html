@@ -716,7 +716,7 @@ function openData(){
   /* passes received per 36 among rotation players (15+ minutes a game) */
   const recv = Object.values(pl).filter(v => v.length >= 10 && v[9] > 0 && v[8] / v[9] >= 15).map(v => v[7] / v[8] * 36).sort((a, b) => a - b);
   const recvPct = x => recv.length ? recv.filter(y => y <= x).length / recv.length : 0;
-  OPEN = {pl, rp, recv15: recv.length ? quant(recv, 0.15) : null, recvPct, p10: quant(shares, 0.1), p25: quant(shares, 0.25), med: quant(shares, 0.5), tpg: Object.fromEntries(tpg), rank: Object.fromEntries(tpg.map((x, i) => [x[0], i + 1])), n: tpg.length};
+  OPEN = {pl, rp, recv15: recv.length ? quant(recv, 0.28) : null, recvPct, p10: quant(shares, 0.1), p25: quant(shares, 0.25), med: quant(shares, 0.5), tpg: Object.fromEntries(tpg), rank: Object.fromEntries(tpg.map((x, i) => [x[0], i + 1])), n: tpg.length};
   return OPEN;
 }
 /* the same three numbers from any tracking array (season or last two weeks) */
@@ -787,7 +787,7 @@ function riskTags(p, stat){
     if(O && sh != null && sh <= O.p10) out += ` <span class="tag warn">contested shooter (${Math.round(sh * 100)}% wide open)</span>`;
     /* fading: his last two weeks fell well below his season (catches, open looks or catch-and-shoot share) */
     const fd = fadeText(p); if(fd) out += ` <span class="tag warn">fading last 2 wks: ${fd}</span>`;
-    /* rarely passed to: bottom 15% of rotation players for passes received per 36 minutes */
+    /* rarely passed to: bottom 28% of rotation players for passes received per 36 minutes (set at Oubre, Dec 21) */
     const rc = recvPer36(p);
     if(O && rc != null && O.recv15 != null && rc <= O.recv15) out += ` <span class="tag warn">rarely passed to (${fmt(rc)} catches per 36, bottom ${Math.max(1, Math.round(O.recvPct(rc) * 100))}%)</span>`;
     /* contested spot-up: lives off the catch (80%+) but defenses stay home on him (bottom quarter for wide-open share) */
