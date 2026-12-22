@@ -120,6 +120,14 @@ svg.ring{display:block;width:190px;height:190px;margin:6px auto 0}
 .flags{margin-top:4px;line-height:1.9}
 .flags .tag{margin-left:0;margin-right:4px}
 .stats .sortv b{color:var(--court)}
+.strip{display:grid;gap:1px 0;margin-top:8px;font:600 14px Barlow,sans-serif;text-align:center;align-items:center}
+.strip .lab{text-align:left;font-size:11px;color:var(--muted);font-weight:600;padding-right:4px}
+.strip .dt{font-size:10px;color:var(--muted);font-weight:500}
+.strip .bot{color:var(--muted);font-weight:500}
+.strip .hitv{color:var(--hit)} .strip .missv{color:var(--miss)}
+.strip .avg{border-left:1px solid var(--rule);cursor:pointer;padding-left:4px}
+.strip .avg.dt{color:var(--court);font-weight:700;text-decoration:underline dotted}
+.tier-g{color:var(--hit)!important} .tier-y{color:#d4a017!important} .tier-r{color:var(--miss)!important}
 .bb{font-size:14px;line-height:1.35;padding:7px 0;border-top:1px solid var(--rule)}
 .bb:first-of-type{border-top:0}
 .bb .sub{color:var(--muted);font-size:12.5px}
@@ -1348,6 +1356,32 @@ function computeBoard(){
   return {out, stat, key, S};
 }
 
+/* ---------- last-games strip: makes on top, attempts below (or stat over minutes), window average at the end ---------- */
+let STRIPN = 7;
+try{ STRIPN = [5, 7, 10].includes(+localStorage.getItem("nbafloor-strip")) ? +localStorage.getItem("nbafloor-strip") : 7; }catch(e){}
+function gameStrip(p, stat, line){
+  const three = stat === "FG3M" || stat === "FG3A", g = p.games.slice(-STRIPN), n = g.length; if(!n) return "";
+  const topK = three ? "FG3M" : stat, botK = three ? "FG3A" : "MIN", lineK = stat;   /* the row your line applies to gets colored */
+  const md = d => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(d || ""); return m ? `${+m[1]}/${+m[2]}` : ""; };
+  const cell = (x, k, cls) => { const v = x[k]; const c = line != null && k === lineK ? (clears(v, line) ? " hitv" : " missv") : ""; return `<span class="${cls}${c}">${Math.round(v)}</span>`; };
+  const avg = k => fmt(mean(g.map(x => x[k])));
+  const labT = three ? "3PM" : (STATL_SHORT[stat] || stat), labB = three ? "3PA" : "MIN";
+  return `<div class="strip" style="grid-template-columns:30px repeat(${n},1fr) 38px">
+    <span></span>${g.map(x => `<span class="dt">${md(x.date)}</span>`).join("")}<span class="avg dt" data-strip="1">L${n}</span>
+    <span class="lab">${labT}</span>${g.map(x => cell(x, topK, "top")).join("")}<span class="avg">${avg(topK)}</span>
+    <span class="lab">${labB}</span>${g.map(x => cell(x, botK, "bot")).join("")}<span class="avg bot">${avg(botK)}</span>
+  </div>`;
+}
+const STATL_SHORT = {PTS: "PTS", REB: "REB", AST: "AST", PRA: "PRA", PR: "PR", PA: "PA", RA: "RA", MIN: "MIN"};
+/* open 3PA per 36, colored by thirds among rotation shooters (15+ min, 3+ 3PA a game) */
+let WOQ = null;
+function woTier(v){
+  if(v == null) return "";
+  if(!WOQ){ const a = players.filter(p => p.avgMin >= 15 && mean(p.games.map(g => g.FG3A)) >= 3).map(p => wo36(p, false)).filter(x => x != null).sort((x, y) => x - y);
+    WOQ = a.length ? [a[Math.floor(a.length / 3)], a[Math.floor(a.length * 2 / 3)]] : [Infinity, Infinity]; }
+  return v >= WOQ[1] ? "tier-g" : v >= WOQ[0] ? "tier-y" : "tier-r";
+}
+
 function boardCard(r, stat, key, S){
   const p = r.p, tn = r.tn, vis = $("vis").value;
   const time = tn ? (() => { try{ return new Date(tn.start).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}); }catch(e){ return ""; } })() : "";
@@ -1361,7 +1395,8 @@ function boardCard(r, stat, key, S){
   const [lab, fn] = S[key] || [null];
   const fmtKey = {real: pcs, price: pcs, gap: sgn, last3: x => sgn(x) + "%", pm: x => x.toFixed(2), shape: x => String(Math.round(x)), trend: x => x.toFixed(2),
     scorer: x => "#" + x, opp: x => "#" + x, open3: x => "#" + x, spread: () => (r.spread > 0 ? "+" : "") + fmt(r.spread)};
-  const sv = lab && fn(r) != null ? `<span class="sortv">${lab}<b>${(fmtKey[key] || fmt)(fn(r))}</b></span>` : "";
+  const sv = lab && fn(r) != null ? `<span class="sortv">${lab}<b class="${key === "wo" || key === "wo2" ? woTier(fn(r)) : ""}">${(fmtKey[key] || fmt)(fn(r))}</b></span>` : "";
+  const woSpan = (stat === "FG3M" || stat === "FG3A") && key !== "wo" && r.wo != null ? `<span>Open 3PA/36<b class="${woTier(r.wo)}">${fmt(r.wo)}</b></span>` : "";
   const props = (PXP && PXP[p.id] || []).slice().sort((a, b) => (a.stat > b.stat ? 1 : a.stat < b.stat ? -1 : a.at - b.at))
     .map(x => `${STAT_NAME[x.stat] || x.stat} ${x.at}+ ${pcs(x.v)}`).join(" · ");
   return `<div class="row" tabindex="0">
@@ -1373,9 +1408,9 @@ function boardCard(r, stat, key, S){
     ${priceRow}${oppRow}
     <div class="stats">
       <span>Avg<b>${fmt(r.avg)}</b></span><span>Med<b>${fmt(r.med)}</b></span><span>10th<b>${fmt(r.p10)}</b></span>
-      <span>Low L5<b>${fmt(r.low5)}</b></span><span>Low L10<b>${fmt(r.low10)}</b></span><span class="duds">Duds<b>${r.duds}</b></span>
-      <span>Round<b>${r.round}</b></span><span>Games<b>${r.n}</b></span>${sv}
+      <span>Games<b>${r.n}</b></span>${woSpan}${sv}
     </div>
+    ${gameStrip(r.p, stat, r.line)}
     ${vis === "curve" ? curve(r, r.line) : ring(r, r.line)}
     <div class="ladder">
       ${ladder(r).replace(/^<div class="ladder">|<\/div>$/g, "")}
@@ -1497,7 +1532,7 @@ function useText(name, text){
   players = build(rows);
   matchCache = new Map();
   teamThrees();
-  RISK = null; OPEN = null; PX = null; PXP = null; OPPA = null; LG3 = null;
+  RISK = null; OPEN = null; PX = null; PXP = null; OPPA = null; LG3 = null; WOQ = null;
   const maxG = players.reduce((m, p) => Math.max(m, p.games.length), 0);
   early = "";
   if(maxG < (parseInt($("minGames").value) || 1)){
@@ -1568,7 +1603,7 @@ document.querySelectorAll(".views button").forEach(b => b.onclick = () => { if(f
 $("list").addEventListener("input", e => { const t = e.target.closest(".note-in"); if(!t) return; const v = t.value.trim(); if(v) NOTES[t.dataset.pid] = v.slice(0, 80); else delete NOTES[t.dataset.pid]; saveNotes(); });
 $("list").addEventListener("change", e => { if(e.target.closest(".note-in")) render(); });
 $("list").addEventListener("keydown", e => { if(e.key === "Enter" && e.target.closest(".note-in")){ e.target.blur(); } }, true);
-$("list").addEventListener("click", e => { if(e.target.closest(".note-in")) return; const j = e.target.closest(".jump"); if(j){ e.stopPropagation(); jumpTo(j.dataset.pid, j.dataset.stat); return; } const row = e.target.closest(".row"); if(row) row.classList.toggle("open"); });
+$("list").addEventListener("click", e => { if(e.target.closest(".note-in")) return; if(e.target.closest("[data-strip]")){ e.stopPropagation(); STRIPN = STRIPN === 5 ? 7 : STRIPN === 7 ? 10 : 5; try{ localStorage.setItem("nbafloor-strip", STRIPN); }catch(err){} const open = [...$("list").querySelectorAll(".row")].map(x => x.classList.contains("open")); render(); $("list").querySelectorAll(".row").forEach((x, i) => { if(open[i]) x.classList.add("open"); }); return; } const j = e.target.closest(".jump"); if(j){ e.stopPropagation(); jumpTo(j.dataset.pid, j.dataset.stat); return; } const row = e.target.closest(".row"); if(row) row.classList.toggle("open"); });
 $("list").addEventListener("keydown", e => {
   if((e.key === "Enter" || e.key === " ") && e.target.classList.contains("row")){ e.preventDefault(); e.target.classList.toggle("open"); }
 });
