@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "17 13 * * *"   # about 5:17 AM Pacific
     - cron: "43 20 * * *"   # about 12:43 PM Pacific
+    - cron: "47 22 * * *"   # injuries only, about 2:47 PM Pacific (before 4 PM tips)
+    - cron: "13 1 * * *"    # injuries only, about 5:13 PM Pacific (before late tips)
   workflow_dispatch:
   push:
     paths:
@@ -27,7 +29,12 @@ jobs:
       - name: Fetch NBA game logs and prop prices
         env:
           PROPLINE_KEY: ${{ secrets.PROPLINE_KEY }}
-        run: python fetch_nba.py --repo
+        run: |
+          if [ "${{ github.event.schedule }}" = "47 22 * * *" ] || [ "${{ github.event.schedule }}" = "13 1 * * *" ]; then
+            python fetch_nba.py --repo --injuries-only
+          else
+            python fetch_nba.py --repo
+          fi
       - name: Save data
         run: |
           git config user.name "github-actions"
