@@ -1165,6 +1165,13 @@ function openLookPreset(){
   window.scrollTo(0, 0);
 }
 
+/* links from other sites (the NBA Ladder): ?player=<id>&stat=PTS opens that player's card */
+function deepLink(){
+  const q = new URLSearchParams(location.search), pid = q.get("player"), st = q.get("stat");
+  if(!pid || !players.some(p => p.id === pid)) return;
+  jumpTo(pid, ["PTS", "REB", "AST", "FG3M", "FG3A", "PRA", "PR", "PA", "RA", "MIN"].includes(st) ? st : "FG3M");
+  history.replaceState(null, "", location.pathname);   /* so a refresh goes back to the normal board */
+}
 function jumpTo(pid, stat){
   focusId = pid; focusPrevStat = focusPrevStat ?? $("stat").value;
   $("stat").value = stat || "FG3M"; view = "board"; syncViews(); shown = 60; render();
@@ -1628,7 +1635,7 @@ syncViews();
     try{ INJ = await get("injuries.json", true); }catch(e){ INJ = null; }
     try{ SPREADS = (await get("spreads.json", true)).spreads || null; }catch(e){ SPREADS = null; }
     try{ SHOOT = await get("shooting.json", true); }catch(e){ SHOOT = null; }
-    useText(meta.file, text);
+    useText(meta.file, text); deepLink();
     if(meta.updated) $("season").textContent += " · updated " + new Date(meta.updated).toLocaleDateString();
     return;
   }catch(e){}

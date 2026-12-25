@@ -346,6 +346,14 @@ def parse_log(pid, name, data, roster_team="", pos=""):
 
 
 def main():
+    if "--injuries-only" in sys.argv:   # light pre-tip run: just the injury report, one PropLine request
+        out_dir = "data" if REPO_MODE else downloads_folder()
+        os.makedirs(out_dir, exist_ok=True)
+        try:
+            print(f"Injury report: {fetch_injuries(out_dir)} players")
+        except Exception as e:
+            print(f"Injury report failed: {e}")
+        return
     print("Testing ESPN connection...")
     try:
         players = get_players()
