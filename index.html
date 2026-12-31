@@ -119,6 +119,13 @@ svg.ring{display:block;width:190px;height:190px;margin:6px auto 0}
 .orow{font-size:13.5px;color:var(--muted);margin-top:2px}
 .flags{margin-top:4px;line-height:1.9}
 .flags .tag{margin-left:0;margin-right:4px}
+.tag.nob{background:var(--miss);color:#fff}
+.row.nobet{position:relative;outline:3px solid var(--miss);outline-offset:-3px}
+.row.nobet::after{content:"";position:absolute;inset:0;pointer-events:none;border-radius:10px;
+  background:linear-gradient(to top right,transparent calc(50% - 3px),color-mix(in srgb,var(--miss) 60%,transparent) calc(50% - 3px),color-mix(in srgb,var(--miss) 60%,transparent) calc(50% + 3px),transparent calc(50% + 3px)),
+             linear-gradient(to top left,transparent calc(50% - 3px),color-mix(in srgb,var(--miss) 60%,transparent) calc(50% - 3px),color-mix(in srgb,var(--miss) 60%,transparent) calc(50% + 3px),transparent calc(50% + 3px))}
+.nob-banner{font:700 14px "Barlow Condensed",sans-serif;color:var(--miss);letter-spacing:.04em;margin-bottom:4px}
+.nob-btn{font:600 14px Barlow,sans-serif;border:1px solid var(--miss);color:var(--miss);background:transparent;border-radius:8px;padding:6px 10px;cursor:pointer}
 .stats .sortv b{color:var(--court)}
 .strip{display:grid;gap:1px 0;margin-top:8px;font:600 14px Barlow,sans-serif;text-align:center;align-items:center}
 .strip .lab{text-align:left;font-size:11px;color:var(--muted);font-weight:600;padding-right:4px}
@@ -766,13 +773,22 @@ let NOTES = {};
 try{ NOTES = JSON.parse(localStorage.getItem("nbafloor-notes") || "{}") || {}; }catch(e){ NOTES = {}; }
 function saveNotes(){ try{ localStorage.setItem("nbafloor-notes", JSON.stringify(NOTES)); }catch(e){} }
 const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+/* ---------- never-bet list: a big red X on every card; shared with the NBA Ladder (same site) ---------- */
+const NOBET_DEFAULT = {kellyoubre: "rarely passed to", brandonmiller: "face-guarded at the 3-point line"};
+let NOBET = {};
+try{ const raw = localStorage.getItem("nbafloor-nobet"); NOBET = raw ? JSON.parse(raw) || {} : {...NOBET_DEFAULT}; if(!raw) localStorage.setItem("nbafloor-nobet", JSON.stringify(NOBET)); }catch(e){ NOBET = {...NOBET_DEFAULT}; }
+function saveNobet(){ try{ localStorage.setItem("nbafloor-nobet", JSON.stringify(NOBET)); }catch(e){} }
+const nobetOf = p => NOBET[pnorm(p.name)];
+function nobetTag(p){ const w = nobetOf(p); return w != null ? ` <span class="tag nob">✕ NO BET${w ? ` · ${esc(w)}` : ""}</span>` : ""; }
+function nobetBtn(p){ const on = nobetOf(p) != null;
+  return `<div class="cline" style="margin-top:6px"><button class="nob-btn" data-nobet="${esc(p.name)}">${on ? "Remove the ✕ (allow bets again)" : "✕ Never bet on " + esc(p.name)}</button></div>`; }
 function noteTag(p){ const n = NOTES[p.id]; return n ? ` <span class="tag mins">📝 ${esc(n)}</span>` : ""; }
 function noteBox(p){
   return `<div class="cline" style="margin-top:6px"><input class="note-in" data-pid="${p.id}" value="${esc(NOTES[p.id] || "")}" placeholder="Your note on ${esc(p.name)}, e.g. ignored on the weak side" style="width:100%;font:500 14px Barlow,sans-serif;padding:7px;border-radius:8px;border:1px solid var(--rule);background:transparent;color:inherit"></div>`;
 }
 
 function riskTags(p, stat){
-  const note = noteTag(p);
+  const note = nobetTag(p) + noteTag(p);
   if(!TODAY || !(TODAY.games || []).length) return note;
   if(!RISK){ const opp = {}; TODAY.games.forEach(g => { opp[g.home] = g.away; opp[g.away] = g.home; }); RISK = {opp, D: defense()}; }
   const o = RISK.opp[p.team]; if(!o) return note;
@@ -1406,12 +1422,14 @@ function boardCard(r, stat, key, S){
   const woSpan = (stat === "FG3M" || stat === "FG3A") && key !== "wo" && r.wo != null ? `<span>Open 3PA/36<b class="${woTier(r.wo)}">${fmt(r.wo)}</b></span>` : "";
   const props = (PXP && PXP[p.id] || []).slice().sort((a, b) => (a.stat > b.stat ? 1 : a.stat < b.stat ? -1 : a.at - b.at))
     .map(x => `${STAT_NAME[x.stat] || x.stat} ${x.at}+ ${pcs(x.v)}`).join(" · ");
-  return `<div class="row" tabindex="0">
+  const nb = nobetOf(p);
+  return `<div class="row${nb != null ? " nobet" : ""}" tabindex="0">
+    ${nb != null ? `<div class="nob-banner">✕ NO BET${nb ? ` · ${esc(nb)}` : ""}</div>` : ""}
     <div class="rhead">
       <div><div class="name"><span class="jump" data-pid="${p.id}" data-stat="${stat}">${p.name}</span></div><div class="team">${teamTag(p.team)} · ${fmt(p.avgMin)} min${matchup}</div></div>
       <div class="big num">${big}<small>${bigLab}</small></div>
     </div>
-    ${r.flags ? `<div class="flags">${r.flags}</div>` : ""}
+    ${(() => { const f = (r.flags || "").replace(/ ?<span class="tag nob">[^<]*<\/span>/, ""); return f.trim() ? `<div class="flags">${f}</div>` : ""; })()}
     ${priceRow}${oppRow}
     <div class="stats">
       <span>Avg<b>${fmt(r.avg)}</b></span><span>Med<b>${fmt(r.med)}</b></span><span>10th<b>${fmt(r.p10)}</b></span>
@@ -1424,7 +1442,7 @@ function boardCard(r, stat, key, S){
       ${(stat === "FG3M" || stat === "FG3A") ? volumeLine(p) : (openLine(p) ? `<div class="cline">${openLine(p)}</div>` : "")}
       ${r.tr.text ? `<div class="trend" style="font-size:13.5px">${r.tr.text}</div>` : ""}
       ${props ? `<div class="cline" style="color:var(--muted)">Priced tonight: ${props}</div>` : ""}
-      ${noteBox(p)}
+      ${noteBox(p)}${nobetBtn(p)}
     </div>
   </div>`;
 }
@@ -1610,7 +1628,10 @@ document.querySelectorAll(".views button").forEach(b => b.onclick = () => { if(f
 $("list").addEventListener("input", e => { const t = e.target.closest(".note-in"); if(!t) return; const v = t.value.trim(); if(v) NOTES[t.dataset.pid] = v.slice(0, 80); else delete NOTES[t.dataset.pid]; saveNotes(); });
 $("list").addEventListener("change", e => { if(e.target.closest(".note-in")) render(); });
 $("list").addEventListener("keydown", e => { if(e.key === "Enter" && e.target.closest(".note-in")){ e.target.blur(); } }, true);
-$("list").addEventListener("click", e => { if(e.target.closest(".note-in")) return; if(e.target.closest("[data-strip]")){ e.stopPropagation(); STRIPN = STRIPN === 5 ? 7 : STRIPN === 7 ? 10 : 5; try{ localStorage.setItem("nbafloor-strip", STRIPN); }catch(err){} const open = [...$("list").querySelectorAll(".row")].map(x => x.classList.contains("open")); render(); $("list").querySelectorAll(".row").forEach((x, i) => { if(open[i]) x.classList.add("open"); }); return; } const j = e.target.closest(".jump"); if(j){ e.stopPropagation(); jumpTo(j.dataset.pid, j.dataset.stat); return; } const row = e.target.closest(".row"); if(row) row.classList.toggle("open"); });
+$("list").addEventListener("click", e => { if(e.target.closest(".note-in")) return;
+  const nbb = e.target.closest("[data-nobet]"); if(nbb){ e.stopPropagation(); const k = pnorm(nbb.dataset.nobet);
+    if(NOBET[k] != null) delete NOBET[k]; else { const why = prompt("Why? (optional, shows on his cards)", "") ; NOBET[k] = (why || "").trim().slice(0, 60); }
+    saveNobet(); const open = [...$("list").querySelectorAll(".row")].map(x => x.classList.contains("open")); render(); $("list").querySelectorAll(".row").forEach((x, i) => { if(open[i]) x.classList.add("open"); }); return; } if(e.target.closest("[data-strip]")){ e.stopPropagation(); STRIPN = STRIPN === 5 ? 7 : STRIPN === 7 ? 10 : 5; try{ localStorage.setItem("nbafloor-strip", STRIPN); }catch(err){} const open = [...$("list").querySelectorAll(".row")].map(x => x.classList.contains("open")); render(); $("list").querySelectorAll(".row").forEach((x, i) => { if(open[i]) x.classList.add("open"); }); return; } const j = e.target.closest(".jump"); if(j){ e.stopPropagation(); jumpTo(j.dataset.pid, j.dataset.stat); return; } const row = e.target.closest(".row"); if(row) row.classList.toggle("open"); });
 $("list").addEventListener("keydown", e => {
   if((e.key === "Enter" || e.key === " ") && e.target.classList.contains("row")){ e.preventDefault(); e.target.classList.toggle("open"); }
 });
